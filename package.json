@@ -1,0 +1,18 @@
+{
+  "name": "eventpass-online-preview",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "migrate:sqlite": "node scripts/migrate-sqlite-to-postgres.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.0.0",
+    "pg": "^8.0.0"
+  }
+}

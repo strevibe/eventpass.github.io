@@ -1,3 +1,6 @@
+# EVENTPASS — local y piloto en línea
+
+La publicación gratuita y su base Supabase se preparan en [PUBLICACION-GRATIS.md](PUBLICACION-GRATIS.md). `server.mjs` es el servidor en línea y `server.local.mjs` conserva el servidor SQLite para probar en este equipo. `npm start` usa la versión en línea y requiere variables privadas; para uso local, ejecuta `iniciar-local.ps1`.
 # EVENTPASS Local — guía rápida
 
 ## Abrir
@@ -7,7 +10,7 @@ Requiere Node.js 24.24 o posterior (usa el módulo SQLite incluido en Node). En 
 También puedes abrir PowerShell en esta carpeta y ejecutar:
 
 ```powershell
-node server.mjs
+node server.local.mjs
 ```
 
 La base se crea automáticamente en `data/eventpass-local.sqlite`. Los datos permanecen en este equipo entre reinicios. Para cerrar, presiona Ctrl+C en la ventana del servidor.
@@ -44,6 +47,8 @@ Las entradas creadas antes de agregar QR aparecen como **QR no disponible**. La 
 En el panel de cada evento, el administrador u organizador puede finalizarlo. Una confirmación indica cuántas boletas pendientes se cancelarán. Después del cierre, el sistema bloquea nuevas entradas y escaneos; el informe muestra asistencia, ausencias, ventas, cortesías, proporción de asistencia y las listas de quienes ingresaron o faltaron. El cierre conserva el historial y no se puede deshacer. Solo el administrador puede borrar eventos finalizados o eventos que nunca emitieron boletas, y eliminar boletas individuales. Antes de borrar un evento, una vista previa indica cuántos celulares nuevos se guardarán y cuántos ya existen. Se conservan nombres y celulares válidos en **Bases de datos**; los celulares repetidos no se duplican y el nombre existente no se reemplaza. Los registros sin celular no se agregan. Al confirmar se borran el evento, sus boletas y su informe; los contactos guardados permanecen y se pueden descargar en CSV. El organizador puede consultar la base de datos, pero no borrar registros de eventos o boletas.
 
 Es una versión local temprana. Todavía no incluye descarga de boletas como PDF, importación masiva, sincronización entre dispositivos, servicio dedicado del recinto, modo offline PWA ni despliegue público. No uses datos personales reales ni la operes en un evento real. El indicador de ingresos suma los valores registrados de entradas, sin aplicar un proceso de pago.
+
+
 
 
 

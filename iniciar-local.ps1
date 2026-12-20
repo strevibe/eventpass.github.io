@@ -5,7 +5,9 @@ if (-not $runtime) {
   Read-Host 'Presiona Enter para cerrar'
   exit 1
 }
-$server = Join-Path $PSScriptRoot 'server.mjs'
+$server = Join-Path $PSScriptRoot 'server.local.mjs'
 Write-Host 'EVENTPASS Local iniciando…' -ForegroundColor Cyan
 Write-Host 'Cuando aparezca la dirección, ábrela en tu navegador. Mantén esta ventana abierta.'
 & $runtime.Source $server
+
+
