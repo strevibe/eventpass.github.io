@@ -3,6 +3,13 @@ import QrScanner from './vendor/qr-scanner/qr-scanner.min.js';
 
 const $ = (selector) => document.querySelector(selector);
 const money = new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0});
+const localEnvironment = ['localhost','127.0.0.1','::1'].includes(location.hostname);
+document.title = `EVENTPASS · ${localEnvironment ? 'Local' : 'Online'}`;
+$('#workspace-brand').textContent = localEnvironment ? 'WORKSPACE LOCAL' : 'PLATAFORMA ONLINE';
+$('#storage-status').textContent = localEnvironment ? 'Base local activa' : 'Base en la nube activa';
+$('#storage-detail').textContent = localEnvironment ? 'Los datos quedan en este equipo' : 'Datos sincronizados con Supabase';
+$('#deploy-mode-label').textContent = localEnvironment ? 'MODO LOCAL' : 'MODO ONLINE';
+$('#stats-space').textContent = localEnvironment ? 'En este espacio local' : 'En tus eventos en línea';
 let userRole = 'guest';
 let currentUser = null;
 let pendingDeleteId = null;
