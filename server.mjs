@@ -19,7 +19,14 @@ const qrKey = Buffer.from(keyValue, 'base64');
 if (!databaseUrl || !supabaseUrl || !supabaseSecret || qrKey.length !== 32) {
  throw new Error('Falta configurar DATABASE_URL, SUPABASE_URL, SUPABASE_SECRET_KEY o EVENTPASS_QR_KEY en el alojamiento.');
 }
-const pool = new Pool({ connectionString: databaseUrl, max: 4, ssl: { rejectUnauthorized: true } });
+const poolConnection = new URL(databaseUrl);
+poolConnection.searchParams.delete('sslmode');
+poolConnection.searchParams.delete('sslrootcert');
+const pool = new Pool({
+ connectionString: poolConnection.toString(),
+ max: 4,
+ ssl: { ca: readFileSync(join(root, 'supabase', 'prod-ca-2021.crt'), 'utf8'), rejectUnauthorized: true }
+});
 const storage = createClient(supabaseUrl, supabaseSecret, { auth: { persistSession: false, autoRefreshToken: false } });
 const loginAttempts = new Map();
 function pgSql(sql) {

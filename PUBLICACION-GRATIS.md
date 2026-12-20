@@ -14,7 +14,7 @@ Render Free puede dormir tras 15 minutos sin tráfico y tardar cerca de un minut
 
 1. Crea un proyecto gratuito en Supabase y guarda su región y credenciales en un gestor seguro.
 2. En Supabase, abre SQL Editor y ejecuta `supabase/schema.sql` completo. Este script crea las tablas, revoca acceso directo a roles públicos y prepara el bucket público de flyers.
-3. En Project Settings → Database, copia la cadena de conexión PostgreSQL adecuada para conexiones externas. Si usas el pooler, conserva el usuario y puerto que Supabase indique.
+3. En Project Settings → Database, usa la conexión de sesión del pooler de Supabase y conserva el usuario y puerto que indique. El servidor valida TLS con el certificado oficial incluido en `supabase/prod-ca-2021.crt`.
 4. Crea un servicio web desde el repositorio GitHub en Render y selecciona el blueprint `render.yaml`.
 5. En las variables privadas del servicio, completa `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `EVENTPASS_QR_KEY` y `BOOTSTRAP_SECRET`. No pongas estos valores en GitHub ni en el navegador.
 6. Antes de transferir datos, detén EVENTPASS local. Elige entre una base vacía de prueba o migrar la actual. Para la migración, usa las rutas exactas de `data/eventpass-local.sqlite` y `data`; la clave QR debe ser la original en Base64. El script valida esa clave y se niega a importar si la base remota ya contiene filas. No migra sesiones, por lo que las cuentas tendrán que iniciar sesión otra vez.
