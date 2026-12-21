@@ -11,6 +11,15 @@ create table if not exists public.events (
   finalized_at text
 );
 
+create table if not exists public.promoters (
+  id text primary key,
+  event_id text not null references public.events(id) on delete cascade,
+  name text not null,
+  code text not null unique,
+  created_at text not null
+);
+create index if not exists promoters_event_idx on public.promoters (event_id, name);
+
 create table if not exists public.tickets (
   id text primary key,
   event_id text not null references public.events(id),
@@ -20,6 +29,7 @@ create table if not exists public.tickets (
   price_minor integer not null default 0,
   ticket_kind text not null default 'sale' check (ticket_kind in ('sale','courtesy')),
   promoter text not null default '',
+  promoter_code text not null default '',
   token text not null unique,
   token_cipher text,
   status text not null default 'valid',
@@ -81,13 +91,14 @@ create index if not exists scans_ticket_idx on public.scans (ticket_id);
 create index if not exists audit_created_idx on public.audit (created_at desc);
 
 alter table public.events enable row level security;
+alter table public.promoters enable row level security;
 alter table public.tickets enable row level security;
 alter table public.scans enable row level security;
 alter table public.audit enable row level security;
 alter table public.contacts enable row level security;
 alter table public.users enable row level security;
 alter table public.sessions enable row level security;
-revoke all on public.events, public.tickets, public.scans, public.audit, public.contacts, public.users, public.sessions from anon, authenticated;
+revoke all on public.events, public.promoters, public.tickets, public.scans, public.audit, public.contacts, public.users, public.sessions from anon, authenticated;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('event-flyers', 'event-flyers', true, 5242880, array['image/jpeg','image/png','image/webp'])

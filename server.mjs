@@ -111,6 +111,16 @@ const mime = { '.html':'text/html; charset=utf-8', '.js':'text/javascript; chars
 const send = (res, status, body) => { res.writeHead(status, { 'content-type':'application/json; charset=utf-8' }); res.end(JSON.stringify(body)); };
 const audit = async (action, entityId, details='') => db.prepare('INSERT INTO audit VALUES (?, ?, ?, ?, ?)').run(randomUUID(), action, entityId, details, new Date().toISOString());
 const hashPassword = (password,salt) => scryptSync(password,salt,64).toString('hex');
+// Additive, idempotent schema changes for promoter attribution; existing event and ticket data stay intact.
+await db.prepare("ALTER TABLE public.tickets ADD COLUMN IF NOT EXISTS promoter_code text NOT NULL DEFAULT ''").run();
+await db.exec(`CREATE TABLE IF NOT EXISTS public.promoters (
+ id text PRIMARY KEY,
+ event_id text NOT NULL REFERENCES public.events(id) ON DELETE CASCADE,
+ name text NOT NULL,
+ code text NOT NULL UNIQUE,
+ created_at text NOT NULL
+);`);
+await db.exec('CREATE INDEX IF NOT EXISTS promoters_event_idx ON public.promoters (event_id, name);');
 async function sessionUser(req) {
  const cookies=Object.fromEntries(String(req.headers.cookie||'').split(';').map(part=>part.trim().split('=').map(decodeURIComponent)).filter(pair=>pair.length===2));
  const token=cookies.eventpass_session;if(!token)return null;
@@ -270,6 +280,27 @@ const server = createServer((req, res) => dbContext.run({ client:null, inTransac
    if(!['admin','organizer','ticket_manager'].includes(role))return send(res,403,{error:'Tu perfil solo puede consultar la lista de eventos para escanear.'});
    return send(res, 200, await db.prepare(`SELECT e.*,(SELECT count(*) FROM tickets t WHERE t.event_id=e.id AND (t.status!='void' OR t.void_reason='event_finalized')) ticket_count,(SELECT count(*) FROM tickets t WHERE t.event_id=e.id) ticket_record_count FROM events e WHERE e.deleted_at IS NULL ORDER BY starts_at DESC`).all());
   }
+  const promoterMatch=url.pathname.match(/^\/api\/events\/([^/]+)\/promoters$/);
+  if(promoterMatch){
+   const eventId=decodeURIComponent(promoterMatch[1]);
+   if(!['admin','organizer','ticket_manager'].includes(role))return send(res,403,{error:'Tu perfil no puede consultar promotores.'});
+   const event=await db.prepare('SELECT id,status FROM events WHERE id=? AND deleted_at IS NULL').get(eventId);
+   if(!event)return send(res,404,{error:'No se encontró el evento.'});
+   if(req.method==='GET')return send(res,200,await db.prepare('SELECT id,name,code,created_at FROM promoters WHERE event_id=? ORDER BY name').all(eventId));
+   if(req.method==='POST'){
+    if(!['admin','organizer'].includes(role))return send(res,403,{error:'Solo el administrador o el organizador pueden crear promotores.'});
+    if(event.status==='finalized')return send(res,409,{error:'El evento ya finalizó; no puedes agregar promotores.'});
+    const b=await body(req),name=String(b.name||'').trim();
+    if(name.length<2||name.length>80)return send(res,400,{error:'Escribe un nombre de promotor entre 2 y 80 caracteres.'});
+    let code;
+    do{code=`EP-${randomBytes(3).toString('hex').toUpperCase()}`}while(await db.prepare('SELECT 1 FROM promoters WHERE code=?').get(code));
+    const id=randomUUID(),createdAt=new Date().toISOString();
+    await db.prepare('INSERT INTO promoters(id,event_id,name,code,created_at) VALUES(?,?,?,?,?)').run(id,eventId,name,code,createdAt);
+    await audit('promoter.created',id,`event=${eventId}; code=${code}`);
+    return send(res,201,{id,name,code,created_at:createdAt});
+   }
+   return send(res,405,{error:'Método no permitido.'});
+  }
   if (req.method === 'POST' && url.pathname.startsWith('/api/events/') && url.pathname.endsWith('/finalize')) {
    if (!['admin','organizer'].includes(role)) return send(res,403,{error:'Solo el administrador o el organizador pueden finalizar eventos.'});
    const id=decodeURIComponent(url.pathname.slice('/api/events/'.length,-'/finalize'.length));
@@ -373,9 +404,10 @@ const server = createServer((req, res) => dbContext.run({ client:null, inTransac
    if(!['admin','organizer','ticket_manager'].includes(role))return send(res,403,{error:'Tu perfil solo puede escanear boletas.'});
    const eventId = url.searchParams.get('event');
    if(role==='ticket_manager'&&!eventId)return send(res,403,{error:'Selecciona un evento para consultar sus entradas.'});
-   const sql = `SELECT t.*,e.name event_name FROM tickets t JOIN events e ON e.id=t.event_id ${eventId ? 'WHERE e.id=?' : ''} ORDER BY t.created_at DESC LIMIT 250`;
+   const requestedLimit=Math.trunc(Number(url.searchParams.get('limit'))||250),limit=Math.max(1,Math.min(1000,requestedLimit));
+   const sql = `SELECT t.*,e.name event_name FROM tickets t JOIN events e ON e.id=t.event_id ${eventId ? 'WHERE e.id=?' : ''} ORDER BY t.created_at DESC LIMIT ${limit}`;
    const rows = eventId ? await db.prepare(sql).all(eventId) : await db.prepare(sql).all();
-   return send(res, 200, rows.map(({token_cipher,...t})=>{const data={...t,token:revealToken(token_cipher)};if(role==='ticket_manager'){delete data.phone;delete data.price_minor;delete data.promoter}return data}));
+   return send(res, 200, rows.map(({token_cipher,...t})=>{const data={...t,token:revealToken(token_cipher)};if(role==='ticket_manager'){delete data.phone;delete data.price_minor;delete data.promoter;delete data.promoter_code}return data}));
   }
   if (req.method === 'DELETE' && url.pathname.startsWith('/api/tickets/')) {
    if (role!=='admin') return send(res,403,{error:'Solo el administrador puede eliminar boletas.'});
@@ -394,6 +426,33 @@ const server = createServer((req, res) => dbContext.run({ client:null, inTransac
    } catch (err) { await db.exec('ROLLBACK'); throw err; }
    return send(res,200,{deleted:true,status:'void'});
   }
+  if (req.method === 'POST' && url.pathname === '/api/tickets/bulk') {
+   if(!['admin','organizer','ticket_manager'].includes(role))return send(res,403,{error:'Tu perfil no puede crear boletas.'});
+   const b=await body(req),names=Array.isArray(b.names)?b.names.map(n=>String(n||'').trim()).filter(Boolean):[];
+   if(!b.event_id)return send(res,400,{error:'Selecciona el evento para emitir las boletas.'});
+   if(!names.length)return send(res,400,{error:'Pega al menos un nombre, uno por línea.'});
+   if(names.length>100)return send(res,400,{error:'Puedes emitir un máximo de 100 boletas por carga.'});
+   if(names.some(n=>n.length>120))return send(res,400,{error:'Cada nombre debe tener máximo 120 caracteres.'});
+   const kind=b.entry_kind==='courtesy'?'courtesy':'sale',price=kind==='courtesy'?0:parseCopMinor(b.price);
+   if(price===null)return send(res,400,{error:'Escribe un valor válido en pesos. Ejemplo: 20.000.'});
+   const promoterCode=String(b.promoter_code||'').trim().toUpperCase();
+   const issued=[];
+   await db.exec('BEGIN IMMEDIATE');
+   try{
+    const event=await db.prepare('SELECT * FROM events WHERE id=? AND deleted_at IS NULL FOR UPDATE').get(b.event_id);
+    if(!event){await db.exec('ROLLBACK');return send(res,404,{error:'No se encontró el evento.'})}
+    if(event.status==='finalized'){await db.exec('ROLLBACK');return send(res,409,{error:'Este evento ya fue finalizado. No se pueden emitir más entradas.'})}
+    let promoterName='';
+    if(promoterCode){const promoter=await db.prepare('SELECT name FROM promoters WHERE event_id=? AND code=?').get(event.id,promoterCode);if(!promoter){await db.exec('ROLLBACK');return send(res,400,{error:'El código de promotor no existe para este evento.'})}promoterName=promoter.name}
+    const count=(await db.prepare("SELECT count(*) n FROM tickets WHERE event_id=? AND status!='void'").get(event.id)).n;
+    if(event.capacity&&count+names.length>event.capacity){await db.exec('ROLLBACK');return send(res,409,{error:`Solo quedan ${Math.max(0,event.capacity-count)} cupos disponibles; intentas emitir ${names.length}.`})}
+    const insert=db.prepare(`INSERT INTO tickets(id,event_id,attendee,phone,category,price_minor,ticket_kind,promoter,promoter_code,token,token_cipher,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    for(const attendee of names){const id=randomUUID(),token=randomBytes(16).toString('hex'),tokenHash=createHash('sha256').update(token).digest(),createdAt=new Date().toISOString();await insert.run(id,event.id,attendee,String(b.phone||'').trim(),String(b.category||'General').trim()||'General',price,kind,promoterName,promoterCode,tokenHash.toString('hex'),protectToken(token),'valid',createdAt);issued.push({id,attendee,token})}
+    await audit('ticket.bulk_issued',event.id,`count=${issued.length}; promoter=${promoterCode||'none'}`);
+    await db.exec('COMMIT');
+   }catch(err){await db.exec('ROLLBACK');throw err}
+   return send(res,201,{created:issued.length,tickets:issued});
+  }
   if (req.method === 'POST' && url.pathname === '/api/tickets') {
    if(!['admin','organizer','ticket_manager'].includes(role))return send(res,403,{error:'Tu perfil no puede crear boletas.'});
    const b = await body(req);
@@ -407,10 +466,13 @@ const server = createServer((req, res) => dbContext.run({ client:null, inTransac
    const kind=b.entry_kind==='courtesy'?'courtesy':'sale';
    const parsedPrice=kind==='courtesy'?0:parseCopMinor(b.price);
    if(parsedPrice===null)return send(res,400,{error:'Escribe un valor válido en pesos. Ejemplo: 20.000.'});
+   const promoterCode=String(b.promoter_code||'').trim().toUpperCase();
+   let promoterName=String(b.promoter||'').trim();
+   if(promoterCode){const promoter=await db.prepare('SELECT name FROM promoters WHERE event_id=? AND code=?').get(event.id,promoterCode);if(!promoter)return send(res,400,{error:'El código de promotor no existe para este evento.'});promoterName=promoter.name}
    const id = randomUUID(), token = randomBytes(16).toString('hex'), price = parsedPrice;
    const tokenHash = createHash('sha256').update(token).digest();
-   await db.prepare(`INSERT INTO tickets(id,event_id,attendee,phone,category,price_minor,ticket_kind,promoter,token,token_cipher,status,created_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).run(id,event.id,b.attendee.trim(),b.phone?.trim()||'',b.category?.trim()||'General',price,kind,b.promoter?.trim()||'',tokenHash.toString('hex'),protectToken(token),'valid',new Date().toISOString());
+   await db.prepare(`INSERT INTO tickets(id,event_id,attendee,phone,category,price_minor,ticket_kind,promoter,promoter_code,token,token_cipher,status,created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id,event.id,b.attendee.trim(),b.phone?.trim()||'',b.category?.trim()||'General',price,kind,promoterName,promoterCode,tokenHash.toString('hex'),protectToken(token),'valid',new Date().toISOString());
     await audit('ticket.issued',id,`event=${event.id}`); await db.exec('COMMIT'); return send(res,201,{id,token});
   }
   if (req.method === 'POST' && url.pathname === '/api/scan') {
